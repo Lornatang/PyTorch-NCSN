@@ -10,6 +10,37 @@ import numpy as np
 import torch
 import yaml
 
+from runners import AnnealRunner, BaselineRunner, ScoreNetRunner, ToyRunner
+
+RUNNERS = {
+    'AnnealRunner': AnnealRunner,
+    'BaselineRunner': BaselineRunner,
+    'ScoreNetRunner': ScoreNetRunner,
+    'ToyRunner': ToyRunner,
+}
+
+
+class _ConfigLoader(yaml.SafeLoader):
+    """Read config.yml files, including legacy argparse.Namespace dumps."""
+
+
+def _construct_namespace(loader, node):
+    return loader.construct_mapping(node, deep=True)
+
+
+_ConfigLoader.add_constructor(
+    'tag:yaml.org,2002:python/object:argparse.Namespace',
+    _construct_namespace)
+
+
+def namespace2dict(config):
+    namespace = {}
+    for key, value in vars(config).items():
+        if isinstance(value, argparse.Namespace):
+            value = namespace2dict(value)
+        namespace[key] = value
+    return namespace
+
 
 def parse_args_and_config():
     parser = argparse.ArgumentParser(description=globals()['__doc__'])
@@ -66,12 +97,12 @@ def parse_args_and_config():
     # parse config file
     if not args.test:
         with open(os.path.join('configs', args.config), 'r') as f:
-            config = yaml.load(f)
+            config = yaml.safe_load(f)
         new_config = dict2namespace(config)
     else:
         with open(os.path.join(args.log, 'config.yml'), 'r') as f:
-            config = yaml.load(f)
-        new_config = config
+            config = yaml.load(f, Loader=_ConfigLoader)
+        new_config = dict2namespace(config)
 
     if not args.test:
         if not args.resume_training:
@@ -80,7 +111,7 @@ def parse_args_and_config():
             os.makedirs(args.log)
 
         with open(os.path.join(args.log, 'config.yml'), 'w') as f:
-            yaml.dump(new_config, f, default_flow_style=False)
+            yaml.safe_dump(namespace2dict(new_config), f, default_flow_style=False)
 
         # setup logger
         level = getattr(logging, args.verbose.upper(), None)
@@ -150,7 +181,7 @@ def main():
     print("<" * 80)
 
     try:
-        runner = eval(args.runner)(args, config)
+        runner = RUNNERS[args.runner](args, config)
         if not args.test:
             runner.train()
         else:
